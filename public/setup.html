@@ -343,10 +343,16 @@
       /* ===== Toolbar & filters =========================================== */
       .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
       .toolbar > .input-icon { flex: 1 1 100%; }
-      .toolbar-actions { display: flex; gap: 6px; flex: 1 1 100%; }
+      .toolbar-actions { display: flex; gap: 6px; flex: 1 1 100%; min-width: 0; }
       .toolbar-actions > .btn { flex: 1 1 0; min-width: 0; }
       .toolbar-actions > .btn span { overflow: hidden; text-overflow: ellipsis; }
-      .toolbar-actions > .btn.btn-icon { flex: 0 0 auto; }
+      .toolbar-actions > .btn.btn-icon,
+      .toolbar-actions > .btn.btn-fit { flex: 0 0 auto; }
+      /* Excel: icon only on phones, label from 1024px */
+      @media (max-width: 1023px) {
+        .toolbar-actions > .btn.btn-fit span { display: none; }
+        .toolbar-actions > .btn.btn-fit { width: 32px; padding: 0; justify-content: center; }
+      }
 
       /* ===== PDF viewer (pdf.js) ========================================== */
       .pdf-sheet { height: 92vh; }
@@ -802,6 +808,7 @@
             <div class="toolbar-actions">
               <button onclick="showAddStaffModal()" class="btn btn-primary"><i class="ri-user-add-line"></i><span>Tambah Staf</span></button>
               <button onclick="removeAllInvitations()" title="Buang jemputan bagi semua staf dalam tapisan semasa" class="btn btn-secondary"><i class="ri-user-unfollow-line"></i><span>Buang Semua Jemputan</span></button>
+              <button id="staffExcelBtn" onclick="downloadStaffExcel(this)" title="Muat turun senarai staf (ikut tapisan semasa) sebagai Excel" class="btn btn-secondary btn-fit"><i class="ri-file-excel-2-line"></i><span>Excel</span></button>
             </div>
           </div>
 
