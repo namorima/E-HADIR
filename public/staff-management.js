@@ -935,6 +935,179 @@ async function deleteStaffConfirm(staffId) {
 }
 
 // ============================================
+// EXCEL EXPORT (ExcelJS)
+// ============================================
+// ExcelJS 4.4.0 (MIT) is only fetched the first time Excel is pressed.
+const EXCELJS_URL = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+let excelJsLoading = null;
+
+function loadExcelJs() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  if (!excelJsLoading) {
+    excelJsLoading = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = EXCELJS_URL;
+      script.async = true;
+      script.onload = () =>
+        window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error("pustaka Excel tidak lengkap"));
+      script.onerror = () => reject(new Error("pustaka Excel gagal dimuatkan"));
+      document.head.appendChild(script);
+    }).catch((err) => {
+      excelJsLoading = null; // allow a retry
+      throw err;
+    });
+  }
+  return excelJsLoading;
+}
+
+function invitationLabel(status) {
+  if (status === "JEMPUTAN" || status === "WAKIL") return status;
+  return "TIADA JEMPUTAN";
+}
+
+function malaysiaNow() {
+  const now = new Date();
+  return {
+    iso: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(now),
+    display: now.toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur" }),
+  };
+}
+
+// Describes the filters/search behind the exported list, for the sheet header.
+function describeStaffFilters() {
+  const parts = [];
+  if (staffFilters.search) parts.push(`carian "${staffFilters.search}"`);
+  if (staffFilters.unit) parts.push(`unit ${staffFilters.unit}`);
+  if (staffFilters.location) parts.push(`lokasi ${staffFilters.location}`);
+  if (staffFilters.invitation) {
+    parts.push(staffFilters.invitation === "TIDAK AKTIF" ? "BERHENTI/PINDAH" : `status ${staffFilters.invitation}`);
+  }
+  return parts.length ? `Tapisan: ${parts.join(", ")}` : "Tapisan: semua staf";
+}
+
+// Downloads the staff list as .xlsx: every row matching the current filters
+// and search (all pages, not just the one on screen), in the on-screen order.
+async function downloadStaffExcel(btn) {
+  if (filteredStaffData.length === 0) {
+    showToast("Tiada staf untuk dimuat turun", "warning");
+    return;
+  }
+  const original = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="ri-loader-4-line spin"></i><span>Excel</span>';
+  }
+  try {
+    const ExcelJS = await loadExcelJs();
+    const rows = filteredStaffData;
+    const active = rows.filter((s) => s.active !== false).length;
+    const when = malaysiaNow();
+    // allEvents / activeEventId live in setup.html's inline script.
+    const event =
+      typeof allEvents !== "undefined" && typeof activeEventId !== "undefined"
+        ? allEvents.find((e) => e.id === activeEventId)
+        : null;
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = "E-HADIR";
+    wb.created = new Date();
+    const ws = wb.addWorksheet("Senarai Staf", {
+      views: [{ state: "frozen", ySplit: 5 }],
+      pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    });
+    const columns = [
+      { header: "BIL.", key: "bil", width: 6 },
+      { header: "ID STAF", key: "id", width: 12 },
+      { header: "NAMA", key: "name", width: 40 },
+      { header: "JAWATAN", key: "position", width: 42 },
+      { header: "LOKASI", key: "location", width: 30 },
+      { header: "UNIT", key: "unit", width: 18 },
+      { header: "JANTINA", key: "jantina", width: 12 },
+      { header: "STATUS JEMPUTAN", key: "invite", width: 18 },
+      { header: "STATUS STAF", key: "active", width: 14 },
+    ];
+    ws.columns = columns.map(({ key, width }) => ({ key, width }));
+    const lastCol = columns.length;
+
+    // Rows 1-4: title and context; row 5: column headers.
+    const info = [
+      ["SENARAI STAF", { bold: true, size: 14 }],
+      [event ? `Jemputan untuk event aktif: ${event.title || "-"}${event.date ? " (" + event.date + ")" : ""}` : "Tiada event aktif", { size: 10 }],
+      [`${describeStaffFilters()} · ${rows.length} staf (${active} aktif, ${rows.length - active} tidak aktif)`, { size: 10 }],
+      [`Dijana: ${when.display}`, { size: 10, italic: true, color: { argb: "FF555555" } }],
+    ];
+    info.forEach(([text, font], i) => {
+      const row = ws.getRow(i + 1);
+      row.getCell(1).value = text;
+      row.getCell(1).font = font;
+      ws.mergeCells(i + 1, 1, i + 1, lastCol);
+    });
+
+    const thin = { style: "thin", color: { argb: "FF000000" } };
+    const border = { top: thin, left: thin, bottom: thin, right: thin };
+    const head = ws.getRow(5);
+    columns.forEach((c, i) => {
+      const cell = head.getCell(i + 1);
+      cell.value = c.header;
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2563EB" } };
+      cell.alignment = { vertical: "middle", horizontal: i === 0 ? "center" : "left" };
+      cell.border = border;
+    });
+    head.height = 20;
+
+    rows.forEach((s, i) => {
+      const row = ws.addRow({
+        bil: i + 1,
+        id: String(s.id), // text, so IDs keep any leading zeros
+        name: s.name || "",
+        position: s.position || "",
+        location: s.location || "",
+        unit: s.unit || "",
+        jantina: s.jantina === "L" ? "Lelaki" : s.jantina === "P" ? "Perempuan" : "",
+        invite: invitationLabel(s.status),
+        active: s.active === false ? "Tidak Aktif" : "Aktif",
+      });
+      row.getCell("id").numFmt = "@";
+      row.eachCell({ includeEmpty: true }, (cell) => {
+        cell.border = border;
+        cell.alignment = { vertical: "middle", wrapText: true };
+      });
+      row.getCell("bil").alignment = { vertical: "middle", horizontal: "center" };
+      if (s.active === false) {
+        // Same as on screen: inactive staff muted and italic
+        row.eachCell({ includeEmpty: true }, (cell) => {
+          cell.font = { italic: true, color: { argb: "FF808080" } };
+        });
+      }
+    });
+    ws.autoFilter = { from: { row: 5, column: 1 }, to: { row: 5 + rows.length, column: lastCol } };
+
+    const buffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Senarai_Staf_${when.iso}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`${rows.length} staf dimuat turun sebagai Excel`, "success");
+  } catch (error) {
+    console.error("Excel export error:", error);
+    showToast("Gagal menjana Excel: " + error.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = original;
+    }
+  }
+}
+
+// ============================================
 // TOAST NOTIFICATION
 // ============================================
 function showToast(message, type = "info") {
